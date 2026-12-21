@@ -3,16 +3,20 @@ A curated, evidence-backed knowledge base for AI agents, supporting reusable les
 
 ## Use locally
 
-Git holds the reviewed Markdown. The standalone tool needs only Python 3.11+ with SQLite
-FTS5 and Git. Install a copy you have reviewed; updating content need not change the tool.
+Git holds the reviewed Markdown. The tool needs Git and Python 3.11+ with SQLite FTS5.
+It uses Python's standard-library `sqlite3` module and has no third-party runtime
+dependencies. From a reviewed clone, run with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-install -Dm755 tools/agent_knowledge.py ~/.local/bin/agent-knowledge
-export PATH="$HOME/.local/bin:$PATH"
-agent-knowledge sync
-agent-knowledge check
-echo '{"query":"example topic"}' | agent-knowledge search
+uv run --locked agent-knowledge sync
+uv run --locked agent-knowledge check
+echo '{"query":"example topic"}' | uv run --locked agent-knowledge search
 ```
+
+For a one-off command without a project environment, use `uvx --from . agent-knowledge check`.
+For other tools that call `agent-knowledge` on `PATH`, use `uv tool install .` and add
+`uv tool dir --bin`'s output to `PATH`. This installs a copy, so fetching new entries
+does not update the executable. To run without uv, use `python tools/agent_knowledge.py check`.
 
 Run in the clone or pass `--repo PATH` before the action. The default is committed
 local `main`, not the working tree. Use `--revision refs/remotes/origin/main` after
@@ -45,7 +49,7 @@ evidence, scope, conflicts and sensitive details. Revise, combine, retire or rej
 as appropriate. Changes require fresh approval before publication. Do not submit
 private evidence, project identifiers, logs, personal details or credentials.
 
-Run the offline tests with `python -m unittest discover -s tests`.
+Run the offline tests with `uv run --locked python -m unittest discover -s tests`.
 
 ## Licensing
 
