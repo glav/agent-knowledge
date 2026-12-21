@@ -65,7 +65,8 @@ def render(entry):
     validate(entry)
     meta = {k: v for k, v in entry.items() if k != "body"}
     header = json.dumps(meta, indent=2, ensure_ascii=False, sort_keys=True)
-    return f"---\n{header}\n---\n\n{entry['body'].strip()}\n"
+    body = entry["body"].strip("\r\n")
+    return f"---\n{header}\n---\n\n{body}\n"
 
 
 def parse(text):
@@ -75,12 +76,12 @@ def parse(text):
     meta = json.loads(header)
     if not isinstance(meta, dict) or "body" in meta:
         raise ValueError("Expected metadata followed by Markdown.")
-    return dict(meta, body=body.strip())
+    return dict(meta, body=body.strip("\r\n"))
 
 
 def git(repo, *args, data=None):
     return subprocess.run(
-        ["git", "--no-replace-objects", *args],
+        ["git", "--no-lazy-fetch", "--no-replace-objects", *args],
         cwd=repo,
         input=data,
         check=True,
@@ -95,11 +96,26 @@ def revision(repo, ref):
 
 
 def files(repo, rev, previous):
+    # cat-file reports "missing" for both deletions and absent promised objects.
     if previous:
-        names = git(repo, "diff", "--no-renames", "--name-only", "-z", previous, rev, "--", *KINDS)
-    else:
-        names = git(repo, "ls-tree", "-r", "--name-only", "-z", rev, "--", *KINDS)
-    return sorted(p.decode() for p in names.split(b"\0") if p.endswith(b".md"))
+        changes = git(
+            repo, "diff", "--no-renames", "--name-status", "-z", previous, rev, "--", *KINDS
+        )
+        fields = changes.split(b"\0")[:-1]
+        return {
+            path.decode(): status != b"D"
+            for status, path in zip(fields[::2], fields[1::2], strict=True)
+            if path.endswith(b".md")
+        }
+    names = git(repo, "ls-tree", "-r", "--name-only", "-z", rev, "--", *KINDS)
+    return {p.decode(): True for p in names.split(b"\0") if p.endswith(b".md")}
+
+
+def insert_links(db, entry):
+    db.executemany(
+        "INSERT INTO links VALUES(?,?,?)",
+        ((entry["id"], name, target) for name in LINKS for target in entry.get(name, [])),
+    )
 
 
 def signature(entry):
@@ -136,13 +152,14 @@ def update(db, repo, rev):
     if not previous:
         for table in ("entries", "links", "search"):
             db.execute(f"DELETE FROM {table}")
-    paths = files(repo, rev, previous)
-    for path in paths:
+    changes = files(repo, rev, previous)
+    for path in changes:
         found = db.execute("SELECT id,rowid FROM entries WHERE path=?", (path,)).fetchone()
         if found:
             db.execute("DELETE FROM links WHERE source=?", (found[0],))
             db.execute("DELETE FROM search WHERE rowid=?", (found[1],))
             db.execute("DELETE FROM entries WHERE path=?", (path,))
+    paths = sorted(path for path, present in changes.items() if present)
     for offset in range(0, len(paths), 128):
         batch = paths[offset : offset + 128]
         if any("\n" in p or "\r" in p for p in batch):
@@ -152,7 +169,7 @@ def update(db, repo, rev):
         for path in batch:
             header, blobs = blobs.split(b"\n", 1)
             if header.endswith(b" missing"):
-                continue
+                raise ValueError(f"Missing local Git object for {path}. Use a complete clone.")
             _, kind, size = header.split()
             if kind != b"blob" or int(size) > 65536:
                 raise ValueError(f"Not a small Markdown file: {path}")
@@ -180,10 +197,7 @@ def update(db, repo, rev):
                 "INSERT INTO search(rowid,id,scope,summary,body) VALUES(?,?,?,?,?)",
                 (row.lastrowid, key, " ".join(entry["scope"]), entry["summary"], entry["body"]),
             )
-            db.executemany(
-                "INSERT INTO links VALUES(?,?,?)",
-                ((key, name, target) for name in LINKS for target in entry.get(name, [])),
-            )
+            insert_links(db, entry)
     db.execute("DELETE FROM snapshot")
     db.execute("INSERT INTO snapshot VALUES(?)", (rev,))
 
@@ -353,7 +367,16 @@ def execute(db, action, request):
         )
         if not diff:
             raise ValueError("No change to review.")
-        return {"path": path, "text": text, "diff": diff, "findings": list(issues(db, entry))}
+        # Other entries can become current again when a proposed edit removes a link.
+        db.execute("SAVEPOINT preview")
+        try:
+            db.execute("DELETE FROM links WHERE source=?", (entry["id"],))
+            insert_links(db, entry)
+            findings = list(issues(db, entry))
+        finally:
+            db.execute("ROLLBACK TO preview")
+            db.execute("RELEASE preview")
+        return {"path": path, "text": text, "diff": diff, "findings": findings}
     return {"entries": db.execute("SELECT count(*) FROM entries").fetchone()[0]}
 
 
@@ -362,7 +385,8 @@ def query(repo, ref, action, request):
     repo = Path(git(repo, "rev-parse", "--show-toplevel").decode().rstrip("\n"))
     rev = revision(repo, ref)
     folder = Path(git(repo, "rev-parse", "--absolute-git-dir").decode().strip())
-    with closing(sqlite3.connect(folder / "knowledge-v1.sqlite", timeout=30)) as db, db:
+    # v1 cached bodies without significant indentation, even on unchanged revisions.
+    with closing(sqlite3.connect(folder / "knowledge-v2.sqlite", timeout=30)) as db, db:
         update(db, repo, rev)
         return {"revision": rev, **execute(db, action, request)}
 

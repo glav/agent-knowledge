@@ -64,6 +64,45 @@ class CollectionTest(unittest.TestCase):
         query(self.folder, "main", "sync", {})
         self.assertEqual(self.call("search", query="widget")["matches"][0]["summary"], "Updated")
 
+    def test_missing_promised_blob_fails_without_fetching_or_caching_a_partial_index(self):
+        self.commit(sample("one"))
+        self.git("config", "uploadpack.allowFilter", "true")
+        partial = self.root / "partial"
+        self.git("clone", "-q", "--filter=blob:none", "--no-checkout", self.root.as_uri(), partial)
+        for action in ("search", "preview"):
+            with self.assertRaisesRegex(ValueError, "lessons/one.md"):
+                query(partial, "main", action, {"query": "widget", "entry": sample("two")})
+        missing = subprocess.check_output(
+            ["git", "--no-lazy-fetch", "cat-file", "--batch-check"],
+            cwd=partial,
+            input=b"HEAD:lessons/one.md\n",
+        )
+        self.assertTrue(missing.endswith(b" missing\n"))
+
+    def test_markdown_body_keeps_indentation_and_trailing_whitespace(self):
+        self.commit(sample("one"))
+        body = "    first line  \n\tsecond line\t  "
+        proposal = sample("one", body="\r\n" + body + "\r\n")
+        preview = self.call("preview", entry=proposal)
+        self.assertTrue(preview["text"].endswith("\n\n" + body + "\n"))
+        self.commit(proposal)
+        match = self.call("read", query="widget", id="one")["matches"][0]
+        self.assertEqual(match["body"], body)
+
+    def test_preview_uses_proposed_links_without_changing_retrieval(self):
+        one = sample("one", summary="Enable alpha")
+        two = sample("two", summary="Disable alpha")
+        replacement = two | {"supersedes": ["one"]}
+        self.commit(one, replacement)
+        preview = self.call("preview", entry=two)
+        self.assertIn("Possible conflict: one", preview["findings"])
+        self.assertEqual([m["id"] for m in self.call("search", query="widget")["matches"]], ["two"])
+        self.commit(two)
+        self.assertNotIn(
+            "Possible conflict: one", self.call("preview", entry=replacement)["findings"]
+        )
+        self.assertFalse(self.call("search", query="widget")["matches"])
+
     def test_preview_and_periodic_checks(self):
         self.commit(sample("one", review_on="2000-01-01", related_to=["absent"]))
         proposal = sample("two", body="Fixture one")

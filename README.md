@@ -3,7 +3,7 @@ A curated, evidence-backed knowledge base for AI agents, supporting reusable les
 
 ## Use locally
 
-Git holds the reviewed Markdown. The tool needs Git and Python 3.11+ with SQLite FTS5.
+Git holds the reviewed Markdown. The tool needs Git 2.45+ and Python 3.11+ with SQLite FTS5.
 It uses Python's standard-library `sqlite3` module and has no third-party runtime
 dependencies. From a reviewed clone, run with [uv](https://docs.astral.sh/uv/):
 
@@ -22,7 +22,10 @@ Run in the clone or pass `--repo PATH` before the action. The default is committ
 local `main`, not the working tree. Use `--revision refs/remotes/origin/main` after
 `git fetch origin main`, or pin a reviewed commit. Each request updates a disposable
 SQLite index under the Git directory, including changed or deleted entries. The tool
-never fetches, publishes or runs knowledge as code. An empty collection is valid.
+never fetches, publishes or runs knowledge as code. All Git commands use `--no-lazy-fetch`.
+If a partial clone lacks an object needed to build the index, the request fails locally
+instead of downloading it or silently omitting the entry. Use a complete clone.
+An empty collection is valid.
 
 ## Interface
 
