@@ -10,7 +10,7 @@ and `preview` produces the canonical file. No executable instructions or include
 | `id` | Stable across revisions, unique across kinds. Lowercase ASCII letters, digits and single separating hyphens, starting with a letter, up to 80 characters. |
 | `kind` | `concepts`, `lessons`, `patterns`, `anti-patterns` or `skills`. |
 | `summary` | One-line description with important qualifications (200 characters max). |
-| `scope` | Non-empty array of precise topic phrases. At least one must match as whole words. |
+| `scope` | Non-empty array of precise topic phrases. One shared whole word, excluding common filler words, is enough for discovery. Use specific phrases: the best matching one appears in the preview. |
 | `versions` | Optional list of applicable version labels. If present and nonempty, one must match too. |
 | `evidence` | Public, non-identifying basis for the claim, one line (500 characters max). |
 | `review_on` | Next review date, `YYYY-MM-DD`. Review due does not mean proven wrong. |
