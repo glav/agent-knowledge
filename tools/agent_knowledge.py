@@ -202,10 +202,25 @@ def update(db, repo, rev):
     db.execute("INSERT INTO snapshot VALUES(?)", (rev,))
 
 
-def matches(query, values, *, version=False):
+def matches(query, value, *, version=False):
     # A dotted version must match the whole label, not a prefix of another release.
     start, end = (r"(?<!\w)(?<!\d\.)", r"(?!\w|\.\d)") if version else (r"(?<!\w)", r"(?!\w)")
-    return any(re.search(start + re.escape(v.casefold()) + end, query) for v in values)
+    return re.search(start + re.escape(value.casefold()) + end, query) is not None
+
+
+def topic_match(query, terms, scope):
+    shared = set()
+    best = (0, False)
+    topic = None
+    for phrase in scope:
+        overlap = terms.intersection(words(phrase))
+        if not overlap:
+            continue
+        shared.update(overlap)
+        score = (len(overlap), matches(query, phrase))
+        if score > best:
+            best, topic = score, phrase
+    return (len(shared), *best), topic
 
 
 def overlaps(left, right):
@@ -266,23 +281,46 @@ def ranked(db, text, limit=-1):
 
 def retrieve(db, request, detail):
     query = request["query"].casefold()
+    terms = set(words(query)) - STOP
     if detail:
         rows = db.execute("SELECT data FROM entries WHERE id=?", (request["id"],))
     else:
         rows = ranked(db, query)
-    result = []
+    candidates = []
     for (data,) in rows:
         item = json.loads(data)
-        if not matches(query, item["scope"]) or (
-            item.get("versions") and not matches(query, item["versions"], version=True)
-        ):
+        score, topic = topic_match(query, terms, item["scope"])
+        if not topic:
             continue
+        preview = {"id": item["id"], "summary": item["summary"], "topic": topic}
+        if versions := item.get("versions"):
+            version = next((v for v in versions if matches(query, v, version=True)), None)
+            if not version:
+                continue
+            preview["version"] = version
+        if item["review_on"] <= date.today().isoformat():
+            preview["review_on"] = item["review_on"]
+        candidates.append((score, preview, item))
+
+    # Stable sort keeps the full-text ranking for equally strong topic matches.
+    candidates.sort(key=lambda row: row[0], reverse=True)
+    result = []
+    for _, preview, item in candidates:
         if held(db, item):
             continue
-        fields = ("id", "summary", "review_on")
         if detail:
-            fields += ("scope", "versions", "body", "evidence", "related_to")
-        result.append({k: item[k] for k in fields if k in item})
+            fields = (
+                "id",
+                "summary",
+                "review_on",
+                "scope",
+                "versions",
+                "body",
+                "evidence",
+                "related_to",
+            )
+            return [{k: item[k] for k in fields if k in item}]
+        result.append(preview)
         if len(result) == 3:
             break
     return result

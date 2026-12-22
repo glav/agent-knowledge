@@ -32,9 +32,18 @@ An empty collection is valid.
 Output is JSON with `revision` and the result. Requests below are JSON on stdin.
 
 - `sync` rebuilds or updates the index and reports the entry count.
-- `search` takes `query` and returns up to three scoped summaries in `matches`.
-  `read` takes the same query and a returned `id`, adding the body, evidence and related
-  IDs. No automatic graph expansion. Treat all results as reference material.
+- `search` takes `query` and returns up to three previews in `matches`. One whole
+  topic word can match, ignoring common filler words. More distinct words in scope,
+  more in one phrase, then an exact phrase rank higher, with full-text ranking
+  breaking ties. A word only in the body or summary is not enough.
+  Each preview has `id`, `summary` and the best matching `topic`, plus `version`
+  for version-specific guidance and `review_on` only when review is due.
+  For example, `financial` can surface a lesson scoped to `financial dashboard`;
+  the caller decides whether it applies.
+- `read` takes the same query and a returned `id`. It checks topic, versions, status
+  and conflicts again and returns the full scope, versions, review date, body,
+  evidence and related IDs. No automatic graph expansion. Treat all results as
+  reference material.
 - `entry` takes `id` for maintenance, including withheld records. Do not use it for retrieval.
 - `preview` takes `entry` in the [entry format](schema/README.md). Returns `path`, `text`,
   a unified `diff` and advisory `findings` against the selected base without writing a file.

@@ -57,6 +57,59 @@ class CollectionTest(unittest.TestCase):
         self.assertTrue(self.call("search", first["revision"], query="widget v3")["matches"])
         self.assertFalse(self.call("search", query="unrelated")["matches"])
 
+    def test_one_topic_word_discovers_a_compact_preview_and_can_open_it(self):
+        entry = sample(
+            "amounts",
+            scope=["financial reporting", "financial dashboard", "cents to dollars"],
+            body="Check invoices against the source.",
+        )
+        self.commit(entry)
+        for text, topic in (
+            ("FINANCIAL", "financial reporting"),
+            ("dashboard with financial totals", "financial dashboard"),
+            ("invoice dashboard", "financial dashboard"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.call("search", query=text)["matches"],
+                    [{"id": "amounts", "summary": entry["summary"], "topic": topic}],
+                )
+                detail = self.call("read", query=text, id="amounts")["matches"][0]
+                self.assertEqual(detail["body"], entry["body"])
+                self.assertEqual(detail["scope"], entry["scope"])
+        for text in ("to", "financially", "invoices", "volunteer rota"):
+            self.assertFalse(self.call("search", query=text)["matches"])
+            self.assertFalse(self.call("read", query=text, id="amounts")["matches"])
+
+    def test_prefer_more_matching_words_and_exact_phrases_before_limiting(self):
+        self.commit(
+            *(sample(key, scope=["dashboard design"]) for key in ("a", "b", "c")),
+            sample("separate", scope=["dashboard", "financial reporting"]),
+            sample("reversed", scope=["dashboard financial"]),
+            sample("together", scope=["financial dashboard"]),
+        )
+        matches = self.call("search", query="financial dashboard")["matches"]
+        self.assertEqual([m["id"] for m in matches], ["together", "reversed", "separate"])
+
+    def test_preview_surfaces_only_the_relevant_restriction_and_due_review(self):
+        entry = sample(
+            "migration", scope=["widget upgrade"], versions=["v2", "v3"], review_on="2000-01-01"
+        )
+        self.commit(entry)
+        for text in ("widget", "widget v30", "widget v3.1"):
+            self.assertFalse(self.call("search", query=text)["matches"])
+        match = self.call("search", query="widget V3")["matches"][0]
+        self.assertEqual(
+            match,
+            {
+                "id": "migration",
+                "summary": entry["summary"],
+                "topic": "widget upgrade",
+                "version": "v3",
+                "review_on": "2000-01-01",
+            },
+        )
+
     def test_queries_from_subfolders_do_not_stale_the_shared_index(self):
         self.commit(sample("one"))
         self.assertEqual(query(self.folder, "main", "sync", {})["entries"], 1)
